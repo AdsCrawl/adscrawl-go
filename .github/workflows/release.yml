@@ -1,0 +1,37 @@
+name: Verify Go module release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.x'
+          cache: true
+      - name: Verify semantic version tag
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+      - run: go test ./...
+      - run: go vet ./...
+      - name: Ask the public Go proxy to index this version
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if go list -m "github.com/AdsCrawl/adscrawl-go@$GITHUB_REF_NAME"; then
+              exit 0
+            fi
+            sleep 12
+          done
+          exit 1

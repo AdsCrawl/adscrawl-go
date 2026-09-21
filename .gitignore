@@ -1,0 +1,8 @@
+.DS_Store
+.idea/
+.vscode/
+*.test
+*.out
+coverage.txt
+page.png
+browserscan.png
