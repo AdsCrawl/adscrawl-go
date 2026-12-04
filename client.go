@@ -16,8 +16,7 @@ import (
 
 const (
 	defaultBaseURL = "https://api.adscrawl.net"
-	defaultTimeout = 90 * time.Second
-	launchTimeout  = 195 * time.Second
+	defaultTimeout = 160 * time.Second
 	maxBodyBytes   = 64 << 20
 )
 
@@ -33,7 +32,6 @@ type Client struct {
 	apiKey        string
 	baseURL       string
 	timeout       time.Duration
-	customTimeout bool
 	httpClient    http.Client
 	SPA           *SPAService
 	CDP           *CDPService
@@ -79,7 +77,7 @@ func NewClient(config Config) (*Client, error) {
 		httpClient = *config.HTTPClient
 	}
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	c := &Client{apiKey: strings.TrimSpace(key), baseURL: strings.TrimRight(u.String(), "/"), timeout: timeout, customTimeout: config.Timeout != 0, httpClient: httpClient}
+	c := &Client{apiKey: strings.TrimSpace(key), baseURL: strings.TrimRight(u.String(), "/"), timeout: timeout, httpClient: httpClient}
 	c.SPA = &SPAService{client: c}
 	c.CDP = &CDPService{client: c}
 	c.CloudBrowsers = &CloudBrowsersService{client: c}
@@ -112,7 +110,23 @@ func (c *Client) request(ctx context.Context, method, path string, body any, tim
 	var data []byte
 	var err error
 	secrets := append([]string{c.apiKey}, extraSecrets...)
-	if body != nil {
+	target := c.baseURL + path
+	bodyLimit := int64(maxBodyBytes)
+	var extraHeaders http.Header
+	binary, binaryBody := body.(*binaryRequest)
+	if binaryBody {
+		data = binary.data
+		extraHeaders = binary.headers
+		if binary.absoluteURL != "" {
+			target = binary.absoluteURL
+		}
+		if binary.limit > 0 {
+			bodyLimit = binary.limit
+		}
+		for _, values := range extraHeaders {
+			secrets = append(secrets, values...)
+		}
+	} else if body != nil {
 		data, err = json.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("encode AdsCrawl request: %w", err)
@@ -126,17 +140,20 @@ func (c *Client) request(ctx context.Context, method, path string, body any, tim
 	if data != nil {
 		reader = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return nil, fmt.Errorf("create AdsCrawl request: %w", err)
 	}
-	req.Header.Set("User-Agent", "adscrawl-go/0.1.0")
+	req.Header.Set("User-Agent", "adscrawl-go/0.2.0")
 	req.Header.Set("Accept", "*/*")
 	if authenticate {
 		req.Header.Set("X-API-Key", c.apiKey)
 	}
 	if data != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for name, values := range extraHeaders {
+		req.Header[name] = values
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -149,7 +166,7 @@ func (c *Client) request(ctx context.Context, method, path string, body any, tim
 		return nil, &ConnectionError{}
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, bodyLimit+1))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, &TimeoutError{TimeoutMS: timeout.Milliseconds()}
@@ -159,8 +176,8 @@ func (c *Client) request(ctx context.Context, method, path string, body any, tim
 		}
 		return nil, &ConnectionError{}
 	}
-	if len(raw) > maxBodyBytes {
-		return nil, &ResponseError{Message: "AdsCrawl response exceeds the 64 MiB safety limit."}
+	if int64(len(raw)) > bodyLimit {
+		return nil, &ResponseError{Message: "AdsCrawl response exceeds the size limit."}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var payload any
@@ -234,7 +251,7 @@ func sessionValue(object map[string]any) bool {
 	return stringValue(object, "sessionId") && stringValue(object, "expiresAt") && stringValue(object, "cdpBaseUrl")
 }
 
-// HTML returns rendered HTML. The API's JSON article mode is exposed by Article.
+// HTML returns rendered HTML. Use JSON for extraction and Capture for multiple formats.
 func (c *Client) HTML(ctx context.Context, options ContentOptions) (string, error) {
 	if err := validateRouting(options.BrowserSettings); err != nil {
 		return "", err
@@ -271,24 +288,47 @@ func (c *Client) Markdown(ctx context.Context, options ContentOptions) (string, 
 	return string(raw), nil
 }
 
-func (c *Client) Article(ctx context.Context, options ContentOptions) (Article, error) {
+// JSON returns the extracted object without assuming an article schema.
+func (c *Client) JSON(ctx context.Context, options ContentOptions) (map[string]any, error) {
 	if err := validateRouting(options.BrowserSettings); err != nil {
-		return Article{}, err
+		return nil, err
 	}
 	body := struct {
 		ContentOptions
 		ContentMode string `json:"contentMode"`
 	}{options, "json"}
-	return requestJSON[Article](c, ctx, http.MethodPost, "/html", body, 0, true, func(v map[string]any) bool {
-		return stringValue(v, "title") && stringValue(v, "content") && stringValue(v, "textContent") && numberValue(v, "length")
-	})
+	return requestJSON[map[string]any](c, ctx, http.MethodPost, "/html", body, 0, true, nil)
 }
 
-func (c *Client) Screenshot(ctx context.Context, options ScreenshotOptions) ([]byte, error) {
+// Deprecated: use JSON. No fixed Article fields are guaranteed.
+func (c *Client) Article(ctx context.Context, options ContentOptions) (Article, error) {
+	return c.JSON(ctx, options)
+}
+func (c *Client) Capture(ctx context.Context, options CaptureOptions) (CaptureResult, error) {
+	if len(options.Formats) == 0 {
+		return CaptureResult{}, errors.New("capture requires a nonempty formats list")
+	}
 	if err := validateRouting(options.BrowserSettings); err != nil {
+		return CaptureResult{}, err
+	}
+	return requestJSON[CaptureResult](c, ctx, http.MethodPost, "/html", options, 0, true, nil)
+}
+func (c *Client) ScreenshotURL(ctx context.Context, options ScreenshotOptions) (ScreenshotResult, error) {
+	if err := validateRouting(options.BrowserSettings); err != nil {
+		return ScreenshotResult{}, err
+	}
+	return requestJSON[ScreenshotResult](c, ctx, http.MethodPost, "/screenshot", options, 0, true, func(v map[string]any) bool { return stringValue(v, "screenshot") })
+}
+func (c *Client) Screenshot(ctx context.Context, options ScreenshotOptions) ([]byte, error) {
+	result, err := c.ScreenshotURL(ctx, options)
+	if err != nil {
 		return nil, err
 	}
-	raw, err := c.request(ctx, http.MethodPost, "/screenshot", options, 0, true)
+	u, err := url.Parse(result.Screenshot)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return nil, &ResponseError{Message: "Invalid screenshot URL."}
+	}
+	raw, err := c.request(ctx, http.MethodGet, "", &binaryRequest{absoluteURL: result.Screenshot, limit: 8 << 20}, 0, false, result.Screenshot)
 	if err != nil {
 		return nil, err
 	}
@@ -296,4 +336,17 @@ func (c *Client) Screenshot(ctx context.Context, options ScreenshotOptions) ([]b
 		return nil, &ResponseError{Message: "AdsCrawl returned an invalid PNG screenshot."}
 	}
 	return raw, nil
+}
+func (c *Client) SimilarSites(ctx context.Context, options SimilarSitesOptions) (SimilarSitesResult, error) {
+	if options.Limit < 0 || options.Limit > 20 {
+		return SimilarSitesResult{}, errors.New("limit must be from 1 to 20, or zero for the default")
+	}
+	return requestJSON[SimilarSitesResult](c, ctx, http.MethodPost, "/similar-sites", options, 0, true, func(v map[string]any) bool { return objectValue(v, "target") && arrayValue(v, "candidates") })
+}
+
+type binaryRequest struct {
+	data        []byte
+	headers     http.Header
+	absoluteURL string
+	limit       int64
 }

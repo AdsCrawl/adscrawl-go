@@ -18,7 +18,7 @@ func main() {
 			BrowserSettings: adscrawl.BrowserSettings{Viewport: &adscrawl.Viewport{Width: 1440, Height: 900}},
 			URL:             "https://www.adscrawl.net", WaitUntil: "load",
 		},
-		FullPage: true,
+		FullPage: boolPtr(true),
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -27,3 +27,5 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
+func boolPtr(value bool) *bool { return &value }

@@ -33,7 +33,7 @@ func main() {
 	}
 	png, err := client.Screenshot(context.Background(), adscrawl.ScreenshotOptions{
 		PageOptions: adscrawl.PageOptions{BrowserSettings: routing, URL: "https://www.browserscan.net/", WaitUntil: "networkidle", TimeoutMS: 60000},
-		FullPage:    true,
+		FullPage:    boolPtr(true),
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -42,3 +42,5 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
+func boolPtr(value bool) *bool { return &value }

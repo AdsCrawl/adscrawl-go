@@ -78,30 +78,45 @@ type PageOptions struct {
 	WaitUntil string `json:"waitUntil,omitempty"`
 	// TimeoutMS is the remote browser task timeout, separate from the HTTP deadline.
 	TimeoutMS int `json:"timeoutMs,omitempty"`
+	Timeout   int `json:"timeout,omitempty"`
 }
 
 type ContentOptions struct {
 	PageOptions
-	Selector string `json:"selector,omitempty"`
+	Selector        string `json:"selector,omitempty"`
+	ExtractionMode  string `json:"extractionMode,omitempty"`
+	OnlyMainContent *bool  `json:"onlyMainContent,omitempty"`
+	MaxAge          *int64 `json:"maxAge,omitempty"`
+	StoreInCache    *bool  `json:"storeInCache,omitempty"`
 }
 
 type ScreenshotOptions struct {
 	PageOptions
-	FullPage bool   `json:"fullPage,omitempty"`
+	FullPage *bool  `json:"fullPage,omitempty"`
 	Selector string `json:"selector,omitempty"`
 }
 
-type Article struct {
-	Title         string  `json:"title"`
-	Byline        *string `json:"byline"`
-	Excerpt       *string `json:"excerpt"`
-	SiteName      *string `json:"siteName"`
-	Lang          *string `json:"lang"`
-	Dir           *string `json:"dir"`
-	Content       string  `json:"content"`
-	TextContent   string  `json:"textContent"`
-	Length        int     `json:"length"`
-	PublishedTime *string `json:"publishedTime"`
+// Article is a deprecated alias: JSON fields depend on the page and extraction instructions.
+type Article = map[string]any
+
+type JSONExtractionFormat struct {
+	Type   string         `json:"type"`
+	Prompt string         `json:"prompt,omitempty"`
+	Schema map[string]any `json:"schema,omitempty"`
+}
+type CaptureOptions struct {
+	ContentOptions
+	Formats  []any `json:"formats"`
+	FullPage *bool `json:"fullPage,omitempty"`
+}
+type CaptureResult struct {
+	HTML       string         `json:"html,omitempty"`
+	Markdown   string         `json:"markdown,omitempty"`
+	JSON       map[string]any `json:"json,omitempty"`
+	Screenshot string         `json:"screenshot,omitempty"`
+}
+type ScreenshotResult struct {
+	Screenshot string `json:"screenshot"`
 }
 
 type WaitFor struct {
@@ -228,27 +243,28 @@ type OKResult struct {
 }
 
 type CloudRuntime struct {
-	RuntimeKind string `json:"runtimeKind,omitempty"`
-	Status      string `json:"status"`
-	SessionID   string `json:"sessionId,omitempty"`
-	ExpiresAt   string `json:"expiresAt,omitempty"`
-	ConnectURL  string `json:"connectUrl,omitempty"` // Contains a secret; do not log.
-	CDPBaseURL  string `json:"cdpBaseUrl,omitempty"` // Contains a secret; do not log.
+	IdleExpiresAt string  `json:"idleExpiresAt,omitempty"`
+	RuntimeKind   string  `json:"runtimeKind,omitempty"`
+	Status        string  `json:"status"`
+	SessionID     string  `json:"sessionId,omitempty"`
+	ExpiresAt     string  `json:"expiresAt,omitempty"`
+	ConnectURL    string  `json:"connectUrl,omitempty"` // Contains a secret; do not log.
+	CDPBaseURL    *string `json:"cdpBaseUrl,omitempty"` // Contains a secret; do not log.
 }
 
 type CloudBrowser struct {
-	ID                 string          `json:"id"`
-	Source             string          `json:"source"`
-	DeleteOnStop       bool            `json:"deleteOnStop"`
-	Remark             string          `json:"remark"`
-	BrowserSettings    BrowserSettings `json:"browserSettings"`
-	ProxyDisplayIP     *string         `json:"proxyDisplayIp"`
-	ProxyDisplayRegion *string         `json:"proxyDisplayRegion"`
-	LastOpenedAt       *string         `json:"lastOpenedAt"`
-	UpdatedAt          string          `json:"updatedAt"`
-	Runtime            CloudRuntime    `json:"runtime"`
-	TraceID            string          `json:"traceId,omitempty"`
-	Deleted            bool            `json:"deleted,omitempty"`
+	ID                 string           `json:"id"`
+	Source             string           `json:"source"`
+	DeleteOnStop       bool             `json:"deleteOnStop"`
+	Remark             string           `json:"remark"`
+	BrowserSettings    *BrowserSettings `json:"browserSettings,omitempty"`
+	ProxyDisplayIP     *string          `json:"proxyDisplayIp"`
+	ProxyDisplayRegion *string          `json:"proxyDisplayRegion"`
+	LastOpenedAt       *string          `json:"lastOpenedAt"`
+	UpdatedAt          string           `json:"updatedAt"`
+	Runtime            CloudRuntime     `json:"runtime"`
+	TraceID            string           `json:"traceId,omitempty"`
+	Deleted            bool             `json:"deleted,omitempty"`
 }
 
 type Pagination struct {
@@ -271,6 +287,10 @@ type CloudBrowserList struct {
 type ListCloudBrowsersOptions struct {
 	Page     int
 	PageSize int
+	Remark   string
+	Status   string
+	Region   string
+	IDs      []string
 }
 
 type CreateCloudBrowserOptions struct {
@@ -285,9 +305,12 @@ type CreatedCloudBrowser struct {
 }
 
 type StartCloudBrowserOptions struct {
-	Proxy       *Proxy       `json:"proxy"`
-	Cookies     []Cookie     `json:"cookies,omitempty"`
-	Fingerprint *Fingerprint `json:"fingerprint,omitempty"`
+	IncludeCDP *bool  `json:"includeCdp,omitempty"`
+	APIKeyID   string `json:"apiKeyId,omitempty"`
+	// Deprecated: save these in browserSettings using Create or Update. Start rejects them.
+	Proxy       *Proxy       `json:"-"`
+	Cookies     []Cookie     `json:"-"`
+	Fingerprint *Fingerprint `json:"-"`
 }
 
 type CloudTab struct {
@@ -302,6 +325,7 @@ type LaunchCloudBrowserOptions struct {
 }
 
 type CloudBrowserRunResult struct {
+	CDPErrorCode string       `json:"cdpErrorCode,omitempty"`
 	OK           bool         `json:"ok"`
 	Runtime      CloudRuntime `json:"runtime"`
 	Source       string       `json:"source,omitempty"`
@@ -313,4 +337,59 @@ type CloudBrowserRunResult struct {
 type LaunchedCloudBrowser struct {
 	CloudBrowserRunResult
 	ID string `json:"id"`
+}
+
+type CloudAccount struct {
+	DomainName string  `json:"domainName"`
+	Username   string  `json:"username"`
+	Password   *string `json:"password,omitempty"`
+}
+
+// BrowserSettings replaces editable settings. Accounts=nil preserves; a pointer to [] clears.
+type UpdateCloudBrowserOptions struct {
+	Remark          *string          `json:"remark,omitempty"`
+	BrowserSettings *BrowserSettings `json:"browserSettings,omitempty"`
+	Accounts        *[]CloudAccount  `json:"accounts,omitempty"`
+}
+type CloudCDPEndpoint struct {
+	OK                   bool   `json:"ok"`
+	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+}
+
+// Obtain via AdsCrawl.getFileLease on the root CDP connection and keep that connection open.
+type CloudFileLease struct {
+	CDPToken     string
+	ConnectionID string
+	LeaseID      string
+}
+type CloudUploadedFile struct {
+	FileID string `json:"fileId"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+}
+type CloudDownload struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Status string `json:"status"`
+}
+type CloudDownloads struct {
+	Downloads []CloudDownload `json:"downloads"`
+}
+type SimilarSitesOptions struct {
+	URL         string `json:"url"`
+	Limit       int    `json:"limit,omitempty"`
+	CountryCode string `json:"countryCode,omitempty"`
+	TimeoutMS   int    `json:"timeoutMs,omitempty"`
+}
+type SimilarSite struct {
+	URL           string         `json:"url"`
+	BrandName     *string        `json:"brandName,omitempty"`
+	MonthlyVisits *float64       `json:"monthlyVisits,omitempty"`
+	Score         float64        `json:"score"`
+	Metadata      map[string]any `json:"metadata,omitempty"`
+}
+type SimilarSitesResult struct {
+	Target     map[string]any `json:"target"`
+	Candidates []SimilarSite  `json:"candidates"`
 }

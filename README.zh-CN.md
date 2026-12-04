@@ -13,14 +13,17 @@
 [官网](https://www.adscrawl.net/?utm_source=github&utm_medium=sdk&utm_campaign=adscrawl-go) · [API 文档](https://www.adscrawl.net/docs/) · [获取 API Key](https://app.adscrawl.net/register/?utm_source=go&utm_medium=sdk&utm_campaign=adscrawl-go) · [English](./README.md)
 
 - Go 1.21+，运行时无第三方依赖。
-- 使用 `context.Context` 控制取消和截止时间，HTTP 默认超时 90 秒。
+- 使用 `context.Context` 控制取消和截止时间，HTTP 默认超时 160 秒。
 - 类型化请求和响应、响应校验、错误信息脱敏。
 - 不自动重试计费请求或创建浏览器。
+
+
+> 本分支面向 0.2.0；注册表发布前请从此仓库构建/安装。已发布的 0.1.0 不支持最新截图、JSON 与云浏览器契约。详情见 [迁移说明](./MIGRATION.md)。
 
 ## 安装
 
 ```bash
-go get github.com/AdsCrawl/adscrawl-go@v0.1.0
+go get github.com/AdsCrawl/adscrawl-go@latest
 ```
 
 ## 第一个请求
@@ -57,11 +60,11 @@ func main() {
 | --- | --- |
 | `client.HTML(ctx, options)` | 渲染后的 HTML 字符串 |
 | `client.Markdown(ctx, options)` | Markdown 字符串 |
-| `client.Article(ctx, options)` | 结构化 `Article` |
+| `client.Article(ctx, options)` | 提取的 `map[string]any`（建议使用 `JSON`） |
 | `client.Screenshot(ctx, options)` | PNG 字节 |
 | `client.SPA.Templates/Extract/Inspect` | 模板、提取结果和提取建议 |
 | `client.CDP.Create/List/Close/GetVersion/LiveToken` | 远程浏览器会话 |
-| `client.CloudBrowsers.List/Create/Get/Start/Stop/Launch` | 持久化云浏览器 |
+| `client.CloudBrowsers.List/Create/Get/Update/Start/Stop/Delete` | 持久化云浏览器 |
 
 页面参数支持视口、时区、语言、Cookie、代理、托管地区和浏览器指纹。自定义 `Proxy` 与 `CountryCode` 不能同时设置。`PageOptions.TimeoutMS` 是远端浏览器任务超时，`Config.Timeout` 是整个 HTTP 请求的超时。
 
@@ -79,7 +82,13 @@ go run ./examples/fingerprint
 
 [CDP 示例](./examples/cdp/main.go)演示创建会话、发现 WebSocket 信息并关闭会话。`CDPBaseURL` 带有密钥，不要写入日志；`GetVersion` 不会转发 API Key。需要点击、输入等交互时，可将该 URL 交给兼容 CDP 的浏览器自动化库。
 
-[云浏览器示例](./examples/cloud-browser/main.go)演示启动、读取状态和停止浏览器。通过 API Key 调用 `Start` 或 `Launch` 时，每次都必须显式传入顶层 `Proxy`。`Stop` 返回 `stopping` 时需继续调用 `Get`，直到状态变为 `stopped`。
+先创建保存的配置，再调用 start。代理、Cookie、指纹放在 create/update 的 browserSettings 中，启动时传空参数即可。旧 launch 已移除，SDK 会直接提示迁移。
+
+启动结果可同时提供签名 CDP 链接与 Live 地址。CDP 链接为空时检查 cdpErrorCode 并重新获取 endpoint，不要重复启动。Live 需要拥有者登录；可实时查看 Agent 操作，并人工完成登录或验证码。关闭 CDP 或 Live 不会停止实例。
+
+stop 返回 stopping 表示仍在关闭，需查询到 stopped 后才确认释放。配置在停止后保留，delete 只能删除已停止的配置。列表与详情返回摘要，不保证包含 browserSettings。
+
+完整的创建、启动与确认停止示例：[examples/cloud-browser/main.go](./examples/cloud-browser/main.go)。新增筛选参数、CDP endpoint、文件 lease 接口与多格式采集见 [0.2 迁移说明](./MIGRATION.md)。
 
 ## 错误与配置
 

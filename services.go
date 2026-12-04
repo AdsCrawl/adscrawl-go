@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type SPAService struct{ client *Client }
@@ -132,6 +131,14 @@ func (s *CloudBrowsersService) List(ctx context.Context, options ListCloudBrowse
 	if options.PageSize != 0 {
 		query.Set("pageSize", strconv.Itoa(options.PageSize))
 	}
+	for key, value := range map[string]string{"remark": options.Remark, "status": options.Status, "region": options.Region} {
+		if value != "" {
+			query.Set(key, value)
+		}
+	}
+	for _, id := range options.IDs {
+		query.Add("id", id)
+	}
 	path := "/cloud-browsers"
 	if len(query) > 0 {
 		path += "?" + query.Encode()
@@ -143,7 +150,7 @@ func (s *CloudBrowsersService) List(ctx context.Context, options ListCloudBrowse
 		}
 		for _, item := range items {
 			row, ok := item.(map[string]any)
-			if !ok || !stringValue(row, "id") || !runtimeValue(row) || !objectValue(row, "browserSettings") {
+			if !ok || !stringValue(row, "id") || !runtimeValue(row) {
 				return false
 			}
 		}
@@ -166,7 +173,7 @@ func (s *CloudBrowsersService) Get(ctx context.Context, browserID string) (Cloud
 		return CloudBrowser{}, err
 	}
 	return requestJSON[CloudBrowser](s.client, ctx, http.MethodGet, "/cloud-browsers/"+id, nil, 0, true, func(v map[string]any) bool {
-		return stringValue(v, "id") && runtimeValue(v) && objectValue(v, "browserSettings")
+		return stringValue(v, "id") && runtimeValue(v)
 	})
 }
 
@@ -175,8 +182,8 @@ func (s *CloudBrowsersService) Start(ctx context.Context, browserID string, opti
 	if err != nil {
 		return CloudBrowserRunResult{}, err
 	}
-	if options.Proxy == nil {
-		return CloudBrowserRunResult{}, errors.New("cloud browser starts require an explicit top-level proxy")
+	if options.Proxy != nil || options.Cookies != nil || options.Fingerprint != nil {
+		return CloudBrowserRunResult{}, errors.New("save proxy, cookies and fingerprint in browserSettings using Create/Update before Start")
 	}
 	return requestJSON[CloudBrowserRunResult](s.client, ctx, http.MethodPost, "/cloud-browsers/"+id+"/start", options, 0, true, func(v map[string]any) bool { return okValue(v) && runtimeValue(v) })
 }
@@ -189,15 +196,26 @@ func (s *CloudBrowsersService) Stop(ctx context.Context, browserID string) (Clou
 	return requestJSON[CloudBrowserRunResult](s.client, ctx, http.MethodPost, "/cloud-browsers/"+id+"/stop", nil, 0, true, func(v map[string]any) bool { return okValue(v) && runtimeValue(v) })
 }
 
+// Deprecated: the launch endpoint was removed. Use Create, then Start.
 func (s *CloudBrowsersService) Launch(ctx context.Context, options LaunchCloudBrowserOptions) (LaunchedCloudBrowser, error) {
-	if options.Proxy == nil {
-		return LaunchedCloudBrowser{}, errors.New("cloud browser launches require an explicit top-level proxy")
+	return LaunchedCloudBrowser{}, errors.New("cloud browser launch was removed (CLOUD_BROWSER_LAUNCH_REMOVED); use Create, then Start")
+}
+func (s *CloudBrowsersService) Update(ctx context.Context, browserID string, options UpdateCloudBrowserOptions) (OKResult, error) {
+	id, err := validateID(browserID)
+	if err != nil {
+		return OKResult{}, err
 	}
-	timeout := time.Duration(0)
-	if !s.client.customTimeout {
-		timeout = launchTimeout
+	if options.BrowserSettings != nil {
+		if err := validateRouting(*options.BrowserSettings); err != nil {
+			return OKResult{}, err
+		}
 	}
-	return requestJSON[LaunchedCloudBrowser](s.client, ctx, http.MethodPost, "/cloud-browsers/launch", options, timeout, true, func(v map[string]any) bool {
-		return okValue(v) && stringValue(v, "id") && v["source"] == "launch" && v["deleteOnStop"] == false && runtimeValue(v)
-	})
+	return requestJSON[OKResult](s.client, ctx, http.MethodPatch, "/cloud-browsers/"+id, options, 0, true, okValue)
+}
+func (s *CloudBrowsersService) Delete(ctx context.Context, browserID string) (OKResult, error) {
+	id, err := validateID(browserID)
+	if err != nil {
+		return OKResult{}, err
+	}
+	return requestJSON[OKResult](s.client, ctx, http.MethodDelete, "/cloud-browsers/"+id, nil, 0, true, okValue)
 }

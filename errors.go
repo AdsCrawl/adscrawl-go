@@ -37,7 +37,7 @@ type ResponseError struct{ Message string }
 func (e *ResponseError) Error() string { return e.Message }
 
 var (
-	secretQuery = regexp.MustCompile(`(?i)([?&](?:token|controlToken|apiKey|api_key)=)[^&#\s"<>]+`)
+	secretQuery = regexp.MustCompile(`(?i)([?&](?:token|controlToken|cdpToken|leaseId|apiKey|api_key)=)[^&#\s"<>]+`)
 	proxyAuth   = regexp.MustCompile(`(?i)(\b(?:https?|socks5)://)[^\s/@]+:[^\s/@]+@`)
 )
 
@@ -53,7 +53,7 @@ func redactString(s string, secrets []string) string {
 
 func sensitiveKey(key string) bool {
 	switch strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "-", ""), "_", "")) {
-	case "apikey", "xapikey", "authorization", "password", "username", "cookie", "cookies", "token", "controltoken", "websocketdebuggerurl", "cdpbaseurl", "controlurl", "connecturl":
+	case "apikey", "xapikey", "authorization", "password", "username", "cookie", "cookies", "token", "controltoken", "cdptoken", "leaseid", "connectionid", "websocketdebuggerurl", "cdpbaseurl", "controlurl", "connecturl":
 		return true
 	}
 	return false
@@ -100,7 +100,7 @@ func collectSecrets(v any, out *[]string) {
 				}
 			}
 			lower := strings.ToLower(key)
-			if lower == "password" || lower == "username" || lower == "token" || lower == "controltoken" {
+			if lower == "password" || lower == "username" || lower == "token" || lower == "controltoken" || lower == "cdptoken" || lower == "leaseid" {
 				if text, ok := item.(string); ok && text != "" {
 					*out = append(*out, text)
 				}

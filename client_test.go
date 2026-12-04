@@ -24,6 +24,13 @@ func testClient(t *testing.T, handler http.HandlerFunc) (*Client, *httptest.Serv
 }
 
 func TestContentAndScreenshotRequests(t *testing.T) {
+	image := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != "" || r.Method != http.MethodGet {
+			t.Error("image download leaked authentication or used wrong method")
+		}
+		w.Write([]byte{137, 80, 78, 71, 13, 10, 26, 10, 0})
+	}))
+	defer image.Close()
 	var calls int
 	client, server := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -51,12 +58,13 @@ func TestContentAndScreenshotRequests(t *testing.T) {
 				t.Errorf("unexpected mode: %#v", body["contentMode"])
 			}
 		case "/screenshot":
-			w.Write([]byte{137, 80, 78, 71, 13, 10, 26, 10, 1})
+			json.NewEncoder(w).Encode(map[string]string{"screenshot": image.URL + "/page.png"})
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 	})
 	defer server.Close()
+	client.httpClient.Transport = image.Client().Transport
 	ctx := context.Background()
 	content := ContentOptions{PageOptions: PageOptions{URL: "https://www.adscrawl.net"}}
 	markdown, err := client.Markdown(ctx, content)
@@ -64,7 +72,7 @@ func TestContentAndScreenshotRequests(t *testing.T) {
 		t.Fatalf("markdown=%q err=%v", markdown, err)
 	}
 	article, err := client.Article(ctx, content)
-	if err != nil || article.Title != "AdsCrawl" {
+	if err != nil || article["title"] != "AdsCrawl" {
 		t.Fatalf("article=%+v err=%v", article, err)
 	}
 	png, err := client.Screenshot(ctx, ScreenshotOptions{PageOptions: content.PageOptions})
@@ -85,7 +93,7 @@ func TestRoutingAndCloudProxyValidation(t *testing.T) {
 		t.Fatalf("routing error=%v", err)
 	}
 	_, err = client.CloudBrowsers.Launch(context.Background(), LaunchCloudBrowserOptions{})
-	if err == nil || !strings.Contains(err.Error(), "proxy") {
+	if err == nil || !strings.Contains(err.Error(), "launch was removed") {
 		t.Fatalf("proxy error=%v", err)
 	}
 	_, err = client.CDP.Close(context.Background(), "..")
@@ -144,7 +152,7 @@ func TestAPIErrorRedactsRequestAndResponseSecrets(t *testing.T) {
 		io.WriteString(w, `{"error":"bad test-key password-secret","code":"BAD_REQUEST","id":"browser-1","password":"password-secret","url":"https://x.test/?token=token-secret"}`)
 	})
 	defer server.Close()
-	_, err := client.CloudBrowsers.Launch(context.Background(), LaunchCloudBrowserOptions{StartCloudBrowserOptions: StartCloudBrowserOptions{Proxy: &Proxy{Server: "http://proxy.test:8080", Username: "user-secret", Password: "password-secret"}}})
+	_, err := client.Markdown(context.Background(), ContentOptions{PageOptions: PageOptions{URL: "https://example.com", BrowserSettings: BrowserSettings{Proxy: &Proxy{Server: "http://proxy.test:8080", Username: "user-secret", Password: "password-secret"}}}})
 	var api *APIError
 	if !errors.As(err, &api) {
 		t.Fatalf("error=%v", err)
@@ -206,11 +214,11 @@ func TestSPAAndCloudEndpoints(t *testing.T) {
 				t.Errorf("mode=%v", body["mode"])
 			}
 			io.WriteString(w, `{"mode":"extract","page":{"url":"https://www.adscrawl.net","title":"AdsCrawl"},"data":{"title":"AdsCrawl"},"missingFields":[]}`)
-		case "/cloud-browsers/launch":
+		case "/cloud-browsers/browser-1/start":
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
-			if _, ok := body["proxy"].(map[string]any); !ok {
-				t.Errorf("proxy missing: %#v", body)
+			if len(body) != 0 {
+				t.Errorf("expected saved-profile start: %#v", body)
 			}
 			io.WriteString(w, `{"ok":true,"id":"browser-1","source":"launch","deleteOnStop":false,"runtime":{"status":"running"}}`)
 		default:
@@ -227,8 +235,8 @@ func TestSPAAndCloudEndpoints(t *testing.T) {
 	if err != nil || result.Data["title"] != "AdsCrawl" {
 		t.Fatalf("extract=%+v err=%v", result, err)
 	}
-	launched, err := client.CloudBrowsers.Launch(ctx, LaunchCloudBrowserOptions{StartCloudBrowserOptions: StartCloudBrowserOptions{Proxy: &Proxy{Server: "http://proxy.test:8080"}}, Tabs: []any{"https://www.adscrawl.net"}})
-	if err != nil || launched.ID != "browser-1" {
+	launched, err := client.CloudBrowsers.Start(ctx, "browser-1", StartCloudBrowserOptions{})
+	if err != nil || launched.Runtime.Status != "running" {
 		t.Fatalf("launch=%+v err=%v", launched, err)
 	}
 }
